@@ -7,6 +7,9 @@ namespace SigXorVoice.Input;
 /// <summary>把识别结果输入到按下语音键前的目标窗口（剪贴板粘贴或逐字 SendInput）。</summary>
 public sealed class TextInjector
 {
+    /// <summary>诊断日志回调（由语音服务在调试模式下写入 voice.log）。</summary>
+    public Action<string>? Log { get; set; }
+
     public void CaptureTargetWindow() => TargetWindowTracker.Capture();
 
     public void RestoreTargetWindow() => TargetWindowTracker.Restore();
@@ -18,24 +21,41 @@ public sealed class TextInjector
         string? original = Win32Clipboard.GetText();
         try
         {
-            Win32Clipboard.SetText(text);
+            if (!Win32Clipboard.TrySetText(text))
+            {
+                // 剪贴板被其它程序长时间占用时退回到逐字输入，至少把文字送到光标处。
+                Log?.Invoke("写入剪贴板失败，改用逐字输入");
+                await TypeTextCoreAsync(text, 0.005);
+                return;
+            }
+
             TargetWindowTracker.Restore();
-            await Task.Delay(120);
-            Win32TextInput.Paste();
-            await Task.Delay(100);
+            await Task.Delay(160);
+            if (!TargetWindowTracker.IsForeground())
+            {
+                // 目标窗口可能被其它窗口抢到前台，再拉回一次。
+                TargetWindowTracker.Restore();
+                await Task.Delay(120);
+            }
+
+            bool pasted = Win32TextInput.Paste();
+            Log?.Invoke(
+                $"剪贴板粘贴{(pasted ? "成功" : "失败")}，目标窗口=0x{TargetWindowTracker.TargetWindow.ToInt64():X}" +
+                $"，前台一致={TargetWindowTracker.IsForeground()}");
+            if (!pasted)
+            {
+                // SendInput 被拒绝（例如低级钩子或安全策略拦截）时，直接向焦点控件投递 WM_PASTE。
+                bool posted = TargetWindowTracker.PostPaste();
+                Log?.Invoke($"WM_PASTE 兜底{(posted ? "成功" : "失败")}");
+            }
+
+            // 给目标程序留出读取剪贴板的时间：Electron / 浏览器等可能异步读取，
+            // 过早恢复剪贴板会把刚写入的识别结果换掉，导致粘贴出旧内容或空内容。
+            await Task.Delay(350);
         }
         finally
         {
-            try
-            {
-                if (!string.IsNullOrEmpty(original))
-                    Win32Clipboard.SetText(original);
-                else
-                    Win32Clipboard.Clear();
-            }
-            catch
-            {
-            }
+            Win32Clipboard.RestoreText(original, text);
         }
     }
 
@@ -45,7 +65,17 @@ public sealed class TextInjector
 
         TargetWindowTracker.Restore();
         await Task.Delay(120);
+        if (!TargetWindowTracker.IsForeground())
+        {
+            TargetWindowTracker.Restore();
+            await Task.Delay(80);
+        }
 
+        await TypeTextCoreAsync(text, typingDelaySeconds);
+    }
+
+    private static async Task TypeTextCoreAsync(string text, double typingDelaySeconds)
+    {
         double delay = Math.Clamp(typingDelaySeconds, 0, 2);
         foreach (char ch in text)
         {
@@ -66,8 +96,16 @@ public sealed class TextInjector
 internal static class TargetWindowTracker
 {
     private static IntPtr _targetWindow;
+    private static IntPtr _targetFocus;
     private static readonly uint OwnProcessId = (uint)Process.GetCurrentProcess().Id;
     private const int SwRestore = 9;
+    private const uint GaRoot = 2;
+    private const uint WmPaste = 0x0302;
+
+    public static IntPtr TargetWindow => _targetWindow;
+
+    public static bool IsForeground() =>
+        _targetWindow != IntPtr.Zero && GetForegroundWindow() == _targetWindow;
 
     public static void Capture()
     {
@@ -76,18 +114,49 @@ internal static class TargetWindowTracker
         GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == OwnProcessId) return;
         _targetWindow = hwnd;
+        // 同时记下当前焦点控件：语音识别期间目标窗口内部焦点可能变化，
+        // 恢复时优先把焦点还给用户按下语音键时所在的输入框。
+        _targetFocus = QueryFocusControl(hwnd);
     }
 
     public static void Restore()
     {
         if (_targetWindow == IntPtr.Zero) return;
-
-        if (GetForegroundWindow() == _targetWindow)
+        if (!IsWindow(_targetWindow))
         {
-            FocusTargetControl();
+            _targetWindow = IntPtr.Zero;
+            _targetFocus = IntPtr.Zero;
             return;
         }
 
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetForegroundWindow() != _targetWindow)
+                ForceForeground();
+
+            if (GetForegroundWindow() == _targetWindow)
+            {
+                FocusTargetControl();
+                return;
+            }
+
+            Thread.Sleep(30);
+        }
+
+        FocusTargetControl();
+    }
+
+    /// <summary>向目标窗口的焦点控件投递 WM_PASTE（SendInput 失败时的兜底）。</summary>
+    public static bool PostPaste()
+    {
+        if (_targetWindow == IntPtr.Zero || !IsWindow(_targetWindow)) return false;
+        IntPtr focus = ResolveFocusControl();
+        if (focus == IntPtr.Zero) return false;
+        return PostMessage(focus, WmPaste, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private static void ForceForeground()
+    {
         IntPtr foreground = GetForegroundWindow();
         uint foregroundThread = foreground != IntPtr.Zero
             ? GetWindowThreadProcessId(foreground, out _)
@@ -95,38 +164,76 @@ internal static class TargetWindowTracker
         uint targetThread = GetWindowThreadProcessId(_targetWindow, out _);
         uint currentThread = GetCurrentThreadId();
 
-        if (foregroundThread != 0 && foregroundThread != targetThread)
-            AttachThreadInput(foregroundThread, targetThread, true);
-        if (currentThread != targetThread)
-            AttachThreadInput(currentThread, targetThread, true);
+        bool attachedForeground = foregroundThread != 0 && foregroundThread != targetThread
+            && AttachThreadInput(foregroundThread, targetThread, true);
+        bool attachedCurrent = currentThread != targetThread
+            && AttachThreadInput(currentThread, targetThread, true);
+        try
+        {
+            if (IsIconic(_targetWindow))
+                ShowWindow(_targetWindow, SwRestore);
 
-        if (IsIconic(_targetWindow))
-            ShowWindow(_targetWindow, SwRestore);
-
-        BringWindowToTop(_targetWindow);
-        SetForegroundWindow(_targetWindow);
-        FocusTargetControl();
-
-        if (currentThread != targetThread)
-            AttachThreadInput(currentThread, targetThread, false);
-        if (foregroundThread != 0 && foregroundThread != targetThread)
-            AttachThreadInput(foregroundThread, targetThread, false);
+            BringWindowToTop(_targetWindow);
+            if (!SetForegroundWindow(_targetWindow))
+                SwitchToThisWindow(_targetWindow, true);
+        }
+        finally
+        {
+            if (attachedCurrent)
+                AttachThreadInput(currentThread, targetThread, false);
+            if (attachedForeground)
+                AttachThreadInput(foregroundThread, targetThread, false);
+        }
     }
 
     private static void FocusTargetControl()
     {
+        IntPtr focus = ResolveFocusControl();
+        if (focus == IntPtr.Zero) return;
+
         uint targetThread = GetWindowThreadProcessId(_targetWindow, out _);
         uint currentThread = GetCurrentThreadId();
-        bool attached = false;
-        if (currentThread != targetThread)
-            attached = AttachThreadInput(currentThread, targetThread, true);
+        bool attached = currentThread != targetThread
+            && AttachThreadInput(currentThread, targetThread, true);
+        try
+        {
+            SetFocus(focus);
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(currentThread, targetThread, false);
+        }
+    }
+
+    private static IntPtr ResolveFocusControl()
+    {
+        if (IsValidFocusControl(_targetFocus)) return _targetFocus;
+        IntPtr focus = QueryFocusControl(_targetWindow);
+        if (focus != IntPtr.Zero)
+        {
+            _targetFocus = focus;
+            return focus;
+        }
+        // 拿不到焦点控件时退回到顶层窗口，Ctrl+V 仍会路由到窗口内部的焦点控件。
+        return _targetWindow;
+    }
+
+    private static bool IsValidFocusControl(IntPtr hwnd) =>
+        hwnd != IntPtr.Zero && IsWindow(hwnd) && GetAncestor(hwnd, GaRoot) == _targetWindow;
+
+    private static IntPtr QueryFocusControl(IntPtr root)
+    {
+        uint thread = GetWindowThreadProcessId(root, out _);
+        if (thread == 0) return IntPtr.Zero;
 
         var info = new GuiThreadInfo { cbSize = Marshal.SizeOf<GuiThreadInfo>() };
-        if (GetGUIThreadInfo(targetThread, ref info) && info.hwndFocus != IntPtr.Zero)
-            SetFocus(info.hwndFocus);
+        if (!GetGUIThreadInfo(thread, ref info)) return IntPtr.Zero;
 
-        if (attached)
-            AttachThreadInput(currentThread, targetThread, false);
+        IntPtr focus = info.hwndFocus;
+        if (focus != IntPtr.Zero && IsWindow(focus) && GetAncestor(focus, GaRoot) == root)
+            return focus;
+        return IntPtr.Zero;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -159,16 +266,25 @@ internal static class TargetWindowTracker
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+    [DllImport("user32.dll")]
     private static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
@@ -181,16 +297,21 @@ internal static class TargetWindowTracker
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 }
 
 internal static class Win32Clipboard
 {
     private const uint CfUnicode = 13;
     private const uint GmemMoveable = 0x0002;
+    private const int OpenRetries = 5;
+    private const int RetryDelayMs = 20;
 
     public static string? GetText()
     {
-        if (!OpenClipboard(IntPtr.Zero)) return null;
+        if (!TryOpenClipboard()) return null;
         try
         {
             IntPtr handle = GetClipboardData(CfUnicode);
@@ -204,24 +325,34 @@ internal static class Win32Clipboard
         finally { CloseClipboard(); }
     }
 
-    public static void SetText(string text)
+    /// <summary>写入剪贴板文本；剪贴板被其它进程短暂占用时自动重试。</summary>
+    public static bool TrySetText(string text)
     {
-        if (!OpenClipboard(IntPtr.Zero))
-            throw new InvalidOperationException("无法打开剪贴板");
+        for (int attempt = 0; attempt < OpenRetries; attempt++)
+        {
+            if (TrySetTextOnce(text)) return true;
+            if (attempt + 1 < OpenRetries)
+                Thread.Sleep(RetryDelayMs);
+        }
+        return false;
+    }
 
+    private static bool TrySetTextOnce(string text)
+    {
+        if (!OpenClipboard(IntPtr.Zero)) return false;
         try
         {
-            EmptyClipboard();
+            if (!EmptyClipboard()) return false;
+
             byte[] bytes = Encoding.Unicode.GetBytes(text + '\0');
             IntPtr hGlobal = GlobalAlloc(GmemMoveable, (UIntPtr)bytes.Length);
-            if (hGlobal == IntPtr.Zero)
-                throw new InvalidOperationException("无法分配剪贴板内存");
+            if (hGlobal == IntPtr.Zero) return false;
 
             IntPtr target = GlobalLock(hGlobal);
             if (target == IntPtr.Zero)
             {
                 GlobalFree(hGlobal);
-                throw new InvalidOperationException("无法锁定剪贴板内存");
+                return false;
             }
 
             try { Marshal.Copy(bytes, 0, target, bytes.Length); }
@@ -230,17 +361,58 @@ internal static class Win32Clipboard
             if (SetClipboardData(CfUnicode, hGlobal) == IntPtr.Zero)
             {
                 GlobalFree(hGlobal);
-                throw new InvalidOperationException("无法写入剪贴板");
+                return false;
             }
+            return true;
         }
         finally { CloseClipboard(); }
     }
 
+    /// <summary>
+    /// 粘贴完成后恢复原剪贴板文本。仅当剪贴板里仍是本次写入的文本时才恢复，
+    /// 避免把用户刚复制的内容覆盖掉。
+    /// </summary>
+    public static void RestoreText(string? original, string injected)
+    {
+        try
+        {
+            if (!string.Equals(GetText(), injected, StringComparison.Ordinal))
+                return;
+
+            if (!string.IsNullOrEmpty(original))
+                TrySetText(original);
+            else
+                Clear();
+        }
+        catch
+        {
+        }
+    }
+
     public static void Clear()
     {
-        if (!OpenClipboard(IntPtr.Zero)) return;
-        try { EmptyClipboard(); }
-        finally { CloseClipboard(); }
+        for (int attempt = 0; attempt < OpenRetries; attempt++)
+        {
+            if (!OpenClipboard(IntPtr.Zero))
+            {
+                Thread.Sleep(RetryDelayMs);
+                continue;
+            }
+            try { EmptyClipboard(); }
+            finally { CloseClipboard(); }
+            return;
+        }
+    }
+
+    private static bool TryOpenClipboard()
+    {
+        for (int attempt = 0; attempt < OpenRetries; attempt++)
+        {
+            if (OpenClipboard(IntPtr.Zero)) return true;
+            if (attempt + 1 < OpenRetries)
+                Thread.Sleep(RetryDelayMs);
+        }
+        return false;
     }
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -297,36 +469,48 @@ internal static class Win32TextInput
     public static void SendEnter() => SendKey(VkReturn);
     public static void SendTab() => SendKey(VkTab);
 
-    public static void Paste() => SendKeyCombo(0x11, 0x56);
+    /// <summary>发送 Ctrl+V；返回 SendInput 是否全部成功注入。</summary>
+    public static bool Paste() => SendKeyCombo(0x11, 0x56);
 
-    private static void SendKey(ushort vk)
+    private static bool SendKey(ushort vk)
     {
         var inputs = new Input[2];
         inputs[0] = KeyDown(vk);
         inputs[1] = KeyUp(vk);
-        SendInput(2, inputs, InputSize);
+        return SendInput(2, inputs, InputSize) == inputs.Length;
     }
 
-    private static void SendKeyCombo(ushort modifier, ushort key)
+    private static bool SendKeyCombo(ushort modifier, ushort key)
     {
         var inputs = new Input[4];
         inputs[0] = KeyDown(modifier);
         inputs[1] = KeyDown(key);
         inputs[2] = KeyUp(key);
         inputs[3] = KeyUp(modifier);
-        SendInput(4, inputs, InputSize);
+        return SendInput(4, inputs, InputSize) == inputs.Length;
     }
 
     private static Input KeyDown(ushort vk) => new()
     {
         type = InputKeyboard,
-        Union = new InputUnion { ki = new KeyboardInput { wVk = vk } },
+        Union = new InputUnion
+        {
+            ki = new KeyboardInput { wVk = vk, wScan = (ushort)MapVirtualKey(vk, 0) },
+        },
     };
 
     private static Input KeyUp(ushort vk) => new()
     {
         type = InputKeyboard,
-        Union = new InputUnion { ki = new KeyboardInput { wVk = vk, dwFlags = KeyEventFKeyUp } },
+        Union = new InputUnion
+        {
+            ki = new KeyboardInput
+            {
+                wVk = vk,
+                wScan = (ushort)MapVirtualKey(vk, 0),
+                dwFlags = KeyEventFKeyUp,
+            },
+        },
     };
 
     [StructLayout(LayoutKind.Sequential)]
@@ -375,4 +559,7 @@ internal static class Win32TextInput
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, Input[] inputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 }

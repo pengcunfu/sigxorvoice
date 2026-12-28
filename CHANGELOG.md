@@ -16,3 +16,7 @@
 - 数据目录为 文档\FNSoftware\SigXorVoice（设置、日志、模型、录音）
 - 内置检查更新与自动更新：启动后静默检查 GitHub Releases（可在设置中关闭），托盘菜单与「关于」页可手动检查更新，下载后校验 SHA256 并自动重启完成升级；内嵌更新器带 30 秒看门狗，新版本启动失败自动回滚，也支持手动回滚上一版本
 - 版本管理三处同步（VERSION / csproj / CHANGELOG）并提供 bump-version、verify-version 与本地 make release；GitHub Actions 在推送 v* 标签时自动测试、发布单文件 exe 并生成 latest.json
+
+### Fixed
+- 修复识别完成后文字无法输入到输入框：语音键（默认右 Alt）在低级键盘钩子里直接吞掉，不再转发给前台程序，避免单独按一下 Alt / Ctrl 在浏览器、VS Code、Office 或带菜单的窗口里激活菜单栏 / 快捷键提示并抢走输入框焦点，导致随后的 Ctrl+V 粘贴无效；与其它键的组合键仍按 chord 判定，不会误触发录音
+- 文字注入更稳健：记录按下语音键时目标窗口的焦点控件，粘贴前恢复前台窗口并等待确认后再发送 Ctrl+V；剪贴板被其它程序占用时自动重试，粘贴后延迟恢复原剪贴板内容（仅在剪贴板仍是本次识别结果时恢复）；SendInput 失败时退回 WM_PASTE 或逐字输入；调试模式下把注入过程写入 Logs\voice.log

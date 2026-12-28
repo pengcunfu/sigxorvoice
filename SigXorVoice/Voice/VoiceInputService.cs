@@ -61,6 +61,7 @@ public sealed class VoiceInputService : IDisposable
     {
         _settings = settings;
         _dispatcher = dispatcher;
+        _text.Log = DebugLog;
         _overlay = new VoiceOverlayManager(screens);
         _holdTimer = new DispatcherTimer();
         _holdTimer.Tick += OnHoldTick;
@@ -250,7 +251,11 @@ public sealed class VoiceInputService : IDisposable
             return false;
         }
 
-        bool suppress = IsCapsLockShortcut();
+        // 语音键在低级钩子里直接吞掉，不再转发给前台程序：单独按一下 Alt / Ctrl
+        // 会在很多应用（浏览器、VS Code、Office、带菜单的 Win32/WPF 程序）里
+        // 激活菜单栏或快捷键提示并抢走输入框焦点，识别完成后的 Ctrl+V 就粘贴
+        // 不进去。与其它键组成的组合键仍由 _shortcutChordUsed 判定，不触发录音。
+        const bool suppress = true;
         if (_disposed) return suppress;
 
         if (!_isRunning)
@@ -326,7 +331,8 @@ public sealed class VoiceInputService : IDisposable
         if (vkCode != ShortcutDefinition.ToVoiceVirtualKey(_settings.Current.Voice.Shortcut))
             return false;
 
-        bool suppress = IsCapsLockShortcut();
+        // 与按下一致，语音键的抬起事件也不转发给前台程序。
+        const bool suppress = true;
         if (!_isShortcutDown) return suppress;
 
         _isShortcutDown = false;
@@ -590,10 +596,6 @@ public sealed class VoiceInputService : IDisposable
         {
         }
     }
-
-    private bool IsCapsLockShortcut() =>
-        ShortcutDefinition.NormalizeVoiceShortcut(_settings.Current.Voice.Shortcut)
-            == ShortcutDefinition.CapsLock;
 
     private void OnRecognizerStatus(object? sender, string message)
     {
