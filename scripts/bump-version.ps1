@@ -1,4 +1,4 @@
-# 递增 SigXorVoice 版本号，并同步 VERSION / SigXorVoice/SigXorVoice.csproj / CHANGELOG.md。
+﻿# 递增 SigXorVoice 版本号，并同步 VERSION / SigXorVoice/SigXorVoice.csproj / CHANGELOG.md。
 # 用法:
 #   .\scripts\bump-version.ps1                  # 递增补丁版本 (0.1.0 -> 0.1.1)
 #   .\scripts\bump-version.ps1 -Part minor      # 递增次版本

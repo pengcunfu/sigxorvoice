@@ -1,4 +1,4 @@
-# 本地发版前校验：VERSION、SigXorVoice/SigXorVoice.csproj、CHANGELOG、可选 Git 标签
+﻿# 本地发版前校验：VERSION、SigXorVoice/SigXorVoice.csproj、CHANGELOG、可选 Git 标签
 # 用法: .\scripts\verify-version.ps1
 #       .\scripts\verify-version.ps1 -Tag v0.1.0
 

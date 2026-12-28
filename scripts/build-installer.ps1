@@ -1,4 +1,4 @@
-# 用 NSIS 生成 SigXorVoice 安装包（按用户安装，无需管理员）。
+﻿# 用 NSIS 生成 SigXorVoice 安装包（按用户安装，无需管理员）。
 # 前置：已执行 scripts/publish.ps1（make publish），发布目录里有 SigXorVoice.exe 与 NOTICE。
 # 产物：publish\installer\SigXorVoice-Setup-<版本>-win-x64.exe 及同名 .sha256
 # 用法: .\scripts\build-installer.ps1
