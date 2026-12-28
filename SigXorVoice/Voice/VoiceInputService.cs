@@ -505,7 +505,6 @@ public sealed class VoiceInputService : IDisposable
             if (audio is null || audio.Length < 3200)
             {
                 SetStatus(false, false, "未识别到语音");
-                Notify("语音输入", "未识别到语音，请重试。");
                 return;
             }
 
@@ -528,7 +527,6 @@ public sealed class VoiceInputService : IDisposable
             if (string.IsNullOrWhiteSpace(text))
             {
                 SetStatus(false, false, "未识别到文字");
-                Notify("语音输入", "未识别到文字，请重试。");
                 return;
             }
 
@@ -539,7 +537,7 @@ public sealed class VoiceInputService : IDisposable
         catch (Exception ex)
         {
             SetStatus(false, false, "识别失败");
-            Notify("语音识别失败", ex.Message);
+            DebugLog($"识别失败：{ex.Message}");
         }
         finally
         {
@@ -563,9 +561,6 @@ public sealed class VoiceInputService : IDisposable
             await _text.InsertTextAsync(text);
         else
             await _text.TypeTextAsync(text, voice.TypingDelay);
-
-        string preview = text.Length > 80 ? text[..80] + "…" : text;
-        Notify("文字输入完成", preview);
     }
 
     private void DebugLog(string message)
@@ -613,7 +608,7 @@ public sealed class VoiceInputService : IDisposable
             {
                 if (_disposed) return;
                 SetStatus(_isRecording, _isProcessing, "识别失败");
-                Notify("语音识别错误", error.Message);
+                DebugLog($"识别错误：{error.Message}");
             });
         }
         catch { }

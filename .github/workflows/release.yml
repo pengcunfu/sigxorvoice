@@ -1,4 +1,4 @@
-# GitHub Actions 发布流水线（.NET 单文件 exe + SHA256 校验 + latest.json，应用内置自研更新器）
+# GitHub Actions 发布流水线（.NET 单文件 exe + NSIS 安装包 + SHA256 校验 + latest.json，应用内置自研更新器）
 # 触发：推送 v*.*.* 标签自动构建、测试并发布 GitHub Release；workflow_dispatch 仅构建产物（不发 Release）。
 # 发版前请同步 VERSION / SigXorVoice/SigXorVoice.csproj / CHANGELOG.md，再推送 vX.Y.Z 标签。
 
@@ -99,6 +99,26 @@ jobs:
             --nologo
           if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败' }
 
+      - name: 安装 NSIS（生成安装包用）
+        shell: pwsh
+        run: |
+          $dirs = @("${env:ProgramFiles(x86)}\NSIS", "$env:ProgramFiles\NSIS")
+          $found = $dirs | Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } | Select-Object -First 1
+          if (-not $found) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS 安装失败' }
+            $found = $dirs | Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } | Select-Object -First 1
+          }
+          if (-not $found) { throw '未找到 makensis.exe' }
+          & (Join-Path $found 'makensis.exe') /VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'makensis 无法运行' }
+
+      - name: 生成 NSIS 安装包与 SHA256
+        shell: pwsh
+        run: |
+          & ./scripts/build-installer.ps1 -PublishDir artifacts/publish -OutputDir artifacts/installer
+          if ($LASTEXITCODE -ne 0) { throw '生成安装包失败' }
+
       - name: 生成版本化产物、SHA256 与更新清单 latest.json
         id: asset
         shell: pwsh
@@ -117,6 +137,13 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$asset.sha256", "$hash  $assetName`n", [Text.UTF8Encoding]::new($false))
 
+          # NSIS 安装包：仅在首次安装 / 手动下载时使用；latest.json 必须继续指向单文件 exe，
+          # 因为内置更新器是原地替换该 exe，不能把安装程序当作 exe 覆盖进去。
+          $setupName = "${{ env.APP_ID }}-Setup-$v-${{ env.RUNTIME }}.exe"
+          $setup = "artifacts/installer/$setupName"
+          if (-not (Test-Path $setup)) { throw "$setup 未生成" }
+          if (-not (Test-Path "$setup.sha256")) { throw "$setup.sha256 未生成" }
+
           # 更新清单：客户端通过 /releases/latest/download/latest.json 读取（不调用 GitHub API，避免限流）
           # 必须写无 BOM 的 UTF-8，否则 System.Text.Json 解析带 BOM 的字符串会失败
           $latest = [ordered]@{
@@ -128,7 +155,9 @@ jobs:
 
           "asset=$asset" >> $env:GITHUB_OUTPUT
           "assetName=$assetName" >> $env:GITHUB_OUTPUT
-          Get-ChildItem artifacts/publish -File |
+          "setup=$setup" >> $env:GITHUB_OUTPUT
+          "setupName=$setupName" >> $env:GITHUB_OUTPUT
+          Get-ChildItem artifacts/publish, artifacts/installer -File |
             Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 
       # 注意坑：git describe 在无上一 tag / 浅克隆时退出码非 0，
@@ -144,11 +173,14 @@ jobs:
           $lines = @(
             "## ${{ env.PRODUCT_NAME }} $v",
             "",
-            "Windows 本机离线语音输入工具。下载 `${{ steps.asset.outputs.assetName }}` 后直接运行；已安装旧版的用户可在应用「关于」页检查更新，程序会自动下载、校验 SHA256 并重启完成升级。",
+            "Windows 本机离线语音输入工具。下载 `${{ steps.asset.outputs.setupName }}` 安装（按当前用户安装，无需管理员）；也可直接运行便携版 `${{ steps.asset.outputs.assetName }}`。已安装旧版的用户可在应用「关于」页检查更新，程序会自动下载、校验 SHA256 并重启完成升级。",
             "",
             "### SHA256",
             "",
             '```',
+            '安装包：',
+            (Get-Content "artifacts/installer/${{ steps.asset.outputs.setupName }}.sha256" -Raw).Trim(),
+            '便携版：',
             (Get-Content "artifacts/publish/${{ steps.asset.outputs.assetName }}.sha256" -Raw).Trim(),
             '```',
             ""
@@ -176,7 +208,9 @@ jobs:
         shell: pwsh
         run: |
           $asset = '${{ steps.asset.outputs.asset }}'
+          $setup = '${{ steps.asset.outputs.setup }}'
           gh release create '${{ steps.ver.outputs.tag }}' `
+            $setup "$setup.sha256" `
             $asset "$asset.sha256" 'artifacts/publish/latest.json' 'artifacts/publish/NOTICE' `
             --repo "${{ github.repository }}" `
             --title "${{ env.PRODUCT_NAME }} ${{ steps.ver.outputs.version }}" `
@@ -189,6 +223,7 @@ jobs:
         with:
           name: ${{ env.PRODUCT_NAME }}-${{ steps.ver.outputs.version }}
           path: |
+            artifacts/installer/${{ env.APP_ID }}-Setup-${{ steps.ver.outputs.version }}-${{ env.RUNTIME }}.exe*
             artifacts/publish/${{ env.APP_ID }}-${{ steps.ver.outputs.version }}-${{ env.RUNTIME }}.exe*
             artifacts/publish/latest.json
             artifacts/publish/NOTICE

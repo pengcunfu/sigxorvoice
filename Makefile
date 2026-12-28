@@ -38,12 +38,13 @@ PS ?= $(if $(wildcard C:/Program$(sp)Files/PowerShell/7/pwsh.exe),pwsh,powershel
 
 CONFIG ?= Release
 ARGS   ?=
+INSTALLER_ARGS ?=
 BUMP_ARGS ?=
 
 # ============================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test publish bump-version verify release clean stop-app
+.PHONY: help build run test publish installer bump-version verify release clean stop-app
 
 help:
 	@echo "SigXorVoice - available commands"
@@ -53,6 +54,7 @@ help:
 	@echo "  make run          Run the WPF app (Debug)"
 	@echo "  make test         Run the xunit suite"
 	@echo "  make publish      Single-file publish -> $(PUBLISH_DIR)/"
+	@echo "  make installer    NSIS setup -> publish/installer/ (runs publish, needs makensis)"
 	@echo "  make bump-version Bump version (VERSION + csproj + CHANGELOG)"
 	@echo "  make verify       Check VERSION / csproj / CHANGELOG agree"
 	@echo "  make release      verify, then tag v<VER> and push"
@@ -79,6 +81,10 @@ test:
 publish: stop-app
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1 -Configuration $(CONFIG) -Runtime $(RUNTIME) $(ARGS)
 	@echo "[ok] published -> $(PUBLISH_DIR)"
+
+installer: publish
+	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1 $(INSTALLER_ARGS)
+	@echo "[ok] installer -> publish/installer"
 
 bump-version:
 	@$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 $(BUMP_ARGS)

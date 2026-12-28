@@ -10,6 +10,7 @@
 - `SigXorVoice/`：WPF 宿主（主窗口、托盘、单实例、全局低级键盘钩子、语音服务、SenseVoice 识别、模型下载、语音浮层、文本注入）
 - `SigXorVoice.Tests/`：xunit 单元测试，引用宿主工程，只测纯函数 / 序列化 / 路径校验
 - `scripts/`：发布与版本脚本
+- `installer/`：NSIS 安装脚本（`SigXorVoice.nsi`，须 UTF-8 with BOM；按用户安装到 `%LOCALAPPDATA%\Programs\SigXorVoice`，兼容自更新器就地替换 exe）
 - `docs/`：需要时补充的参考文档
 
 ## 常用命令
@@ -20,6 +21,7 @@ make build         # Release 全量构建
 make test          # 单元测试
 make verify        # 校验 VERSION / csproj / CHANGELOG 一致
 make publish       # 单文件发布 -> publish/win-x64/
+make installer     # NSIS 安装包 -> publish/installer/（先 publish，需 makensis）
 make bump-version  # 递增补丁版本并同步 VERSION / csproj / CHANGELOG
 make clean         # 清理构建产物
 ```

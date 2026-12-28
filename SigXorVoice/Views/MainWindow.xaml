@@ -31,7 +31,7 @@
                                 <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal">
                                     <Ellipse x:Name="StatusDot" Width="9" Height="9"
                                              Fill="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="StatusMessage" Text="未启动" FontSize="16" FontWeight="SemiBold"
+                                    <TextBlock x:Name="StatusMessage" Text="未启动" FontSize="16"
                                                Foreground="{StaticResource TextPrimaryBrush}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                     <Border x:Name="StatusBadge" CornerRadius="9" Background="{StaticResource ControlHoverBrush}"
                                             BorderBrush="{StaticResource SurfaceBorderBrush}" BorderThickness="1"
@@ -217,7 +217,7 @@
                                 <Image Source="/Resources/icon.ico" Width="48" Height="48" VerticalAlignment="Top"
                                        RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <StackPanel Margin="12,0,0,0">
-                                    <TextBlock Text="SigXorVoice" FontSize="16" FontWeight="SemiBold"
+                                    <TextBlock Text="SigXorVoice" FontSize="16"
                                                Foreground="{StaticResource TextPrimaryBrush}"/>
                                     <TextBlock x:Name="VersionText" Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                     <TextBlock Style="{StaticResource HintText}" Margin="0,8,0,0"

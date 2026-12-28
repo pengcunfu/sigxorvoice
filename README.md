@@ -16,7 +16,8 @@ Windows 上的本机离线语音输入工具：按住语音键（默认右 Alt�
 |------|------|
 | `SigXorVoice/` | WPF 宿主：窗口、托盘、热键、语音服务、模型管理 |
 | `SigXorVoice.Tests/` | xunit 单元测试（快捷键、设置规整与导入、模型目录校验） |
-| `scripts/` | 版本校验、递增、发布、停止进程脚本 |
+| `installer/` | NSIS 安装脚本（按用户安装，兼容内置自更新器） |
+| `scripts/` | 版本校验、递增、发布、安装包、停止进程脚本 |
 
 数据目录：`文档\FNSoftware\SigXorVoice\`（`settings.json`、`Logs\`、`Models\Speech\`、`Audio\`、`crash.log`）。
 
@@ -30,9 +31,18 @@ make build        # Release 编译整个解决方案
 make test         # 单元测试
 make verify       # 校验 VERSION / csproj / CHANGELOG 一致
 make publish      # 单文件发布 -> publish/win-x64/
+make installer    # NSIS 安装包 -> publish/installer/（先执行 publish，需已安装 NSIS 3.x）
 make bump-version # 递增补丁版本并同步 VERSION / csproj / CHANGELOG
 make clean        # 清理构建产物
 ```
+
+## 安装与卸载
+
+- 安装包由 NSIS 生成：`SigXorVoice-Setup-<版本>-win-x64.exe`。按当前用户安装到 `%LOCALAPPDATA%\Programs\SigXorVoice`（`RequestExecutionLevel user`，无需管理员），因此安装目录对当前用户可写，应用内置的自更新器可以就地替换 exe。
+- 安装组件：主程序（含开始菜单快捷方式与卸载程序）、可选桌面快捷方式、可选开机自启动（写 `HKCU\...\Run`，与设置页「开机自启」同一个注册表值）。
+- 卸载项注册在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SigXorVoice`，可在「设置 → 应用」中卸载；卸载时询问是否同时删除 `文档\FNSoftware\SigXorVoice` 下的用户数据（静默卸载 `/S` 默认保留）。
+- 本地构建安装包需要 NSIS 3.x（`winget install NSIS.NSIS`，或通过 `NSIS_DIR` / `-NsisExe` 指定 `makensis.exe`）。
+- 便携版单文件 exe 仍可直接运行，不依赖安装程序。
 
 ## 系统要求
 
@@ -55,7 +65,7 @@ git commit -am "杂项: 版本号升至 x.y.z"
 make release                                # verify 后打 vX.Y.Z 标签并推送
 ```
 
-推送 `vX.Y.Z` 标签会触发 `.github/workflows/release.yml`：校验 VERSION、运行单元测试、发布框架依赖单文件 exe，并上传 `SigXorVoice-x.y.z-win-x64.exe`、`.sha256`、`latest.json`、`NOTICE` 到 GitHub Release。
+推送 `vX.Y.Z` 标签会触发 `.github/workflows/release.yml`：校验 VERSION、运行单元测试、发布框架依赖单文件 exe、用 NSIS 生成安装包，并上传 `SigXorVoice-Setup-x.y.z-win-x64.exe`、`SigXorVoice-x.y.z-win-x64.exe`（两者各带 `.sha256`）、`latest.json`、`NOTICE` 到 GitHub Release。
 
 ## 许可
 

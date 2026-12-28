@@ -4,6 +4,16 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [未发布]
+
+### Added
+- 集成 NSIS 安装程序：`make installer` 与发布流水线生成 `SigXorVoice-Setup-x.y.z-win-x64.exe`（附 `.sha256`），按当前用户安装到 `%LOCALAPPDATA%\Programs\SigXorVoice`（无需管理员，安装目录对当前用户可写，兼容内置自更新器）
+- 安装组件提供开始菜单快捷方式、卸载程序、可选桌面快捷方式与可选开机自启动；在「设置 → 应用」注册卸载项，卸载时可选择同时删除 `文档\FNSoftware\SigXorVoice` 用户数据（静默卸载默认保留）
+- GitHub Release 同时发布 NSIS 安装包与便携版单文件 exe；`latest.json` 仍指向单文件 exe 供应用内自更新使用
+
+### Changed
+- 语音识别流程不再弹出 Windows 托盘通知：识别完成（「文字输入完成」及识别文字预览）、未识别到语音/文字、识别失败/错误只在主界面状态栏和调试日志（调试模式）中体现，避免每次输入都弹通知打断；语音服务启停、模型未下载等操作提示仍由「显示操作通知」开关控制
+
 ## [0.1.0] - 2026-12-28
 
 ### Added
