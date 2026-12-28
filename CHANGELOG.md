@@ -4,7 +4,7 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [未发布]
+## [0.1.1] - 2026-12-28
 
 ### Added
 - 集成 NSIS 安装程序：`make installer` 与发布流水线生成 `SigXorVoice-Setup-x.y.z-win-x64.exe`（附 `.sha256`），按当前用户安装到 `%LOCALAPPDATA%\Programs\SigXorVoice`（无需管理员，安装目录对当前用户可写，兼容内置自更新器）
