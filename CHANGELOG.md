@@ -1,0 +1,18 @@
+# Changelog
+
+本文件记录各版本变更。发布新版本时请在此补充条目，并打 Git 标签（如 `v0.1.0`）触发 Release 工作流。
+
+格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+
+## [0.1.0] - 2026-12-28
+
+### Added
+- 从燧岚工具箱（DevEnv）独立出语音输入功能，新建纯 WPF 项目 SigXorVoice，不依赖 WebView2
+- 保留按住说话 / 轻按切换两种录音方式，松开或再次按键后由 SenseVoice（sherpa-onnx）本机离线识别并把文字粘贴或逐字输入到光标处
+- 保留全局低级键盘钩子（右 Alt / 左 Alt / 右 Ctrl / 左 Ctrl / Caps Lock 可配置）、修饰键组合同按不误触、钩子看门狗定时重挂、空闲 10 分钟释放引擎并在按键时自动唤醒
+- 原生 WPF 主窗口：服务状态与启停、模型状态、下载 / 删除模型、打开模型目录、语音键与识别语言、行为选项、长按阈值与输入延迟、开机自启与关闭到托盘
+- 托盘图标与气泡通知、单实例唤醒、语音浮窗（不抢焦点、跟随鼠标所在屏幕）
+- 首次启动导入 DevEnv / SigXor 的语音设置，并只读复用其已有的 SenseVoice 模型目录，无需重复下载
+- 数据目录为 文档\FNSoftware\SigXorVoice（设置、日志、模型、录音）
+- 内置检查更新与自动更新：启动后静默检查 GitHub Releases（可在设置中关闭），托盘菜单与「关于」页可手动检查更新，下载后校验 SHA256 并自动重启完成升级；内嵌更新器带 30 秒看门狗，新版本启动失败自动回滚，也支持手动回滚上一版本
+- 版本管理三处同步（VERSION / csproj / CHANGELOG）并提供 bump-version、verify-version 与本地 make release；GitHub Actions 在推送 v* 标签时自动测试、发布单文件 exe 并生成 latest.json

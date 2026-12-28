@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="SigXorVoice 麦克风输入">
+  <title>SigXorVoice 麦克风输入</title>
+  <!-- 品牌底色：与 SigXorVoice 应用图标同色同圆角 -->
+  <rect width="256" height="256" rx="56" fill="#0F766E"/>
+  <!-- 麦克风音头 -->
+  <rect x="96" y="34" width="64" height="96" rx="32" fill="#FFFFFF"/>
+  <!-- 拾音支架 -->
+  <path d="M76 96 A52 52 0 0 0 180 96" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+  <!-- 支杆 -->
+  <path d="M128 148 V190" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+  <!-- 底座：沿用品牌图标里的琥珀色胶囊条 -->
+  <rect x="92" y="198" width="72" height="24" rx="12" fill="#FBBF24"/>
+</svg>
