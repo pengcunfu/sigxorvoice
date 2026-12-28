@@ -33,14 +33,17 @@ ManifestDPIAware true
 !include "MUI2.nsh"
 
 !define APP_NAME "SigXorVoice"
+!define APP_DISPLAY_NAME "燧岚语音"
 !define APP_EXE "SigXorVoice.exe"
 !define UNINST_EXE "uninstall.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define SHORTCUT_DESC "SigXorVoice 燧岚语音：本机离线语音输入工具，按住语音键说话即可输入文字"
 
-Name "${APP_NAME}"
+; 窗口标题与「设置 -> 应用」显示名用中文品牌名；exe / 进程 / 注册表键仍为 SigXorVoice
+Name "${APP_DISPLAY_NAME}"
 OutFile "${OUTFILE}"
-BrandingText "${APP_NAME} ${VERSION}"
+BrandingText "${APP_DISPLAY_NAME} ${VERSION}"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user
@@ -51,7 +54,7 @@ VIProductVersion "${VERSION4}"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "FileDescription" "${APP_NAME} 安装程序"
+VIAddVersionKey "FileDescription" "${APP_DISPLAY_NAME} 安装程序"
 VIAddVersionKey "CompanyName" "燧岚 (FNSoftware)"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 pengcunfu"
 
@@ -59,12 +62,12 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 pengcunfu"
 !define MUI_ICON "${ICON_FILE}"
 !define MUI_UNICON "${ICON_FILE}"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "安装 ${APP_NAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "${APP_NAME} 是 Windows 上的本机离线语音输入工具：按住语音键说话，松开后自动识别并把文字输入到光标处。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；设置、日志与语音模型保存在「文档\FNSoftware\SigXorVoice」。$\r$\n$\r$\n点击「下一步」继续。"
-!define MUI_FINISHPAGE_TITLE "${APP_NAME} 安装完成"
-!define MUI_FINISHPAGE_TEXT "${APP_NAME} ${VERSION} 已安装到你的电脑。$\r$\n$\r$\n首次启动需要在主界面下载 SenseVoice 语音模型（约 230 MB）；若系统已安装 DevEnv / SigXor 并使用过语音输入，会自动复用已有模型。"
+!define MUI_WELCOMEPAGE_TITLE "安装 ${APP_DISPLAY_NAME} ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "${APP_DISPLAY_NAME}（SigXorVoice）是 Windows 上的本机离线语音输入工具：按住语音键说话，松开后自动识别并把文字输入到光标处。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；设置、日志与语音模型保存在「文档\FNSoftware\SigXorVoice」。$\r$\n$\r$\n点击「下一步」继续。"
+!define MUI_FINISHPAGE_TITLE "${APP_DISPLAY_NAME} 安装完成"
+!define MUI_FINISHPAGE_TEXT "${APP_DISPLAY_NAME} ${VERSION} 已安装到你的电脑。$\r$\n$\r$\n首次启动需要在主界面下载 SenseVoice 语音模型（约 230 MB）；若系统已安装 DevEnv / SigXor 并使用过语音输入，会自动复用已有模型。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "立即运行 ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "立即运行 ${APP_DISPLAY_NAME}"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
@@ -79,7 +82,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 pengcunfu"
 
 ; ---------- 组件说明 ----------
 LangString DESC_SecMain ${LANG_SIMPCHINESE} "主程序、开始菜单快捷方式与卸载程序。"
-LangString DESC_SecDesktop ${LANG_SIMPCHINESE} "在桌面创建 ${APP_NAME} 快捷方式。"
+LangString DESC_SecDesktop ${LANG_SIMPCHINESE} "在桌面创建 ${APP_DISPLAY_NAME} 快捷方式。"
 LangString DESC_SecAutostart ${LANG_SIMPCHINESE} "登录 Windows 后自动在托盘静默启动，随时可按语音键输入。"
 
 ; ---------- 安装段 ----------
@@ -97,14 +100,22 @@ Section "主程序" SecMain
   File "/oname=NOTICE" "${SRC_NOTICE}"
   WriteUninstaller "$INSTDIR\${UNINST_EXE}"
 
-  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk" "$INSTDIR\${UNINST_EXE}"
+  ; 开始菜单与桌面显示「燧岚语音」；注释里带上 SigXorVoice，Windows 搜索按两个名字都能命中。
+  ; 同时清理旧版以 SigXorVoice 命名的快捷方式，避免升级后出现两个入口。
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${APP_NAME}"
+  Delete "$DESKTOP\${APP_NAME}.lnk"
+
+  CreateDirectory "$SMPROGRAMS\${APP_DISPLAY_NAME}"
+  CreateShortcut "$SMPROGRAMS\${APP_DISPLAY_NAME}\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${SHORTCUT_DESC}"
+  CreateShortcut "$SMPROGRAMS\${APP_DISPLAY_NAME}\卸载 ${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${UNINST_EXE}"
 
   ; 控制面板「应用和功能」中的卸载项（按用户，写在 HKCU）
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_DISPLAY_NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "燧岚 (FNSoftware)"
+  WriteRegStr HKCU "${UNINST_KEY}" "Comments" "SigXorVoice 本机离线语音输入工具"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\${UNINST_EXE}"'
@@ -115,7 +126,7 @@ SectionEnd
 
 Section "桌面快捷方式" SecDesktop
   SetShellVarContext current
-  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  CreateShortcut "$DESKTOP\${APP_DISPLAY_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "${SHORTCUT_DESC}"
 SectionEnd
 
 Section /o "开机自动启动" SecAutostart
@@ -143,7 +154,11 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\NOTICE"
 
+  Delete "$DESKTOP\${APP_DISPLAY_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_DISPLAY_NAME}\${APP_DISPLAY_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_DISPLAY_NAME}\卸载 ${APP_DISPLAY_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${APP_DISPLAY_NAME}"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"

@@ -65,7 +65,7 @@ public partial class App : Application
             ShowBalloon(title, message, Forms.ToolTipIcon.Warning);
         _voice.InstallHotkeys();
 
-        _tray = new TrayIconHost("SigXorVoice", LoadTrayIcon());
+        _tray = new TrayIconHost("燧岚语音", LoadTrayIcon());
         _tray.MainWindowRequested += () => Dispatcher.InvokeAsync(ShowMainWindow);
         _tray.CheckUpdateRequested += () => Dispatcher.InvokeAsync(OnCheckUpdateRequested);
         _tray.StartServiceRequested += () => Dispatcher.InvokeAsync(() => _ = _voice?.StartServiceAsync());
@@ -93,7 +93,7 @@ public partial class App : Application
         {
             WriteUpdateReadyMarker();
             if (settings.ShowNotifications)
-                ShowBalloon("更新完成", $"SigXorVoice 已更新到 v{StartupHooks.UpdatedTo}");
+                ShowBalloon("更新完成", $"燧岚语音 已更新到 v{StartupHooks.UpdatedTo}");
             return;
         }
 
@@ -138,7 +138,7 @@ public partial class App : Application
 
             _pendingUpdate = info;
             if (_settings.Current.ShowNotifications)
-                ShowBalloon("发现新版本", $"SigXorVoice v{info.Version} 已发布，打开主界面「关于」页即可更新。");
+                ShowBalloon("发现新版本", $"燧岚语音 v{info.Version} 已发布，打开主界面「关于」页即可更新。");
             _mainWindow?.ShowPendingUpdate(info);
         }
         catch
@@ -191,7 +191,7 @@ public partial class App : Application
             {
                 _trayHintShown = true;
                 string shortcut = ShortcutDefinition.FormatVoiceShortcut(_settings.Current.Voice.Shortcut);
-                ShowBalloon("SigXorVoice 仍在后台运行", $"按 {shortcut} 即可语音输入，单击托盘图标可重新打开主界面。");
+                ShowBalloon("燧岚语音 仍在后台运行", $"按 {shortcut} 即可语音输入，单击托盘图标可重新打开主界面。");
             }
             return;
         }

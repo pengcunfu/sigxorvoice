@@ -64,7 +64,7 @@ public partial class MainWindow : Window
         LanguageCombo.DisplayMemberPath = nameof(Option.Label);
         LanguageCombo.SelectedValuePath = nameof(Option.Value);
 
-        VersionText.Text = $"SigXorVoice v{VersionInfo.Version}";
+        VersionText.Text = $"燧岚语音 v{VersionInfo.Version}";
         AboutDataPathText.Text = $"数据目录：{AppPaths.DataDirectory}";
         LoadSettingsToUi();
         UpdateUi();
@@ -279,7 +279,7 @@ public partial class MainWindow : Window
         MessageBoxResult result = MessageBox.Show(
             this,
             "确定删除 SenseVoice 模型吗？删除后需要重新下载才能使用语音输入。",
-            "SigXorVoice",
+            "燧岚语音",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (result != MessageBoxResult.Yes) return;
@@ -291,7 +291,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            MessageBox.Show(this, error ?? "删除模型失败", "SigXorVoice", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, error ?? "删除模型失败", "燧岚语音", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         UpdateUi();
     }
@@ -321,7 +321,7 @@ public partial class MainWindow : Window
 
     private void ShowOpenFolderError(Exception ex)
     {
-        MessageBox.Show(this, $"无法打开目录：{ex.Message}", "SigXorVoice", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(this, $"无法打开目录：{ex.Message}", "燧岚语音", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
@@ -432,7 +432,7 @@ public partial class MainWindow : Window
             MessageBoxResult ask = MessageBox.Show(
                 this,
                 $"发现新版本 v{info.Version}（当前 v{VersionInfo.Version}）。\n\n是否立即下载并更新？更新完成后程序会自动重启。",
-                "SigXorVoice 更新",
+                "燧岚语音 更新",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
             if (ask != MessageBoxResult.Yes)
@@ -502,7 +502,7 @@ public partial class MainWindow : Window
         MessageBoxResult ask = MessageBox.Show(
             this,
             $"确定回滚到更新前的上一版本吗？\n\n当前版本 v{VersionInfo.Version} 将被替换为备份版本，程序会自动重启。",
-            "SigXorVoice 回滚",
+            "燧岚语音 回滚",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (ask != MessageBoxResult.Yes)

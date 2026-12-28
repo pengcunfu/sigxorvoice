@@ -287,7 +287,7 @@ public sealed class VoiceInputService : IDisposable
             if (!_missingModelNotified)
             {
                 _missingModelNotified = true;
-                NotifyError("语音输入", "SenseVoice 模型未下载，请在 SigXorVoice 主界面点击「下载模型」。");
+                NotifyError("语音输入", "SenseVoice 模型未下载，请在燧岚语音主界面点击「下载模型」。");
             }
             return suppress;
         }
