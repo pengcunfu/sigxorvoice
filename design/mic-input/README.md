@@ -1,7 +1,7 @@
 # 麦克风输入图标
 
-SigXorVoice 的麦克风输入图标，延续应用图标（`SigXorVoice/Resources/icon.ico`）的家族语言：
-青绿圆角方底 + 白色几何字形 + 琥珀胶囊条。
+SigXorVoice 的麦克风输入图标（旧版配色方案），延续旧版应用图标的家族语言：
+青绿圆角方底 + 白色几何字形 + 琥珀胶囊条。新版应用图标见 `../sigxorvoice-icon/`。
 
 ## 设计说明
 
