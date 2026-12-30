@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="SigxorVoice/SigxorVoice.csproj" />
+  <Project Path="SigxorVoice.Tests/SigxorVoice.Tests.csproj" />
+</Solution>

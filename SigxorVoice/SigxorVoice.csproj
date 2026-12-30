@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 界面全部是 WPF；WinForms 只用于托盘图标（NotifyIcon）与屏幕信息（Screen）。 -->
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>SigxorVoice</RootNamespace>
+    <AssemblyName>SigxorVoice</AssemblyName>
+    <!-- 自定义入口 Program.Main：先分发 updater 更新/回滚助手模式（命令行参数见 Program.cs），再启动 WPF。 -->
+    <StartupObject>SigxorVoice.Program</StartupObject>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <Version>0.1.1</Version>
+    <AssemblyVersion>0.1.1.0</AssemblyVersion>
+    <FileVersion>0.1.1.0</FileVersion>
+    <InformationalVersion>0.1.1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>SigxorVoice</Product>
+    <Company>燧岚</Company>
+    <Copyright>© 2026 pengcunfu (contact@fireneb.com). All rights reserved.</Copyright>
+    <Authors>燧岚</Authors>
+    <Description>Windows 上的本机离线语音输入工具：按住语音键说话，松开后自动识别并把文字输入到光标处。</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/pengcunfu/sigxor-voice</RepositoryUrl>
+    <ApplicationIcon>Resources\icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.3.0" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- WinForms 只为托盘与屏幕信息而开：去掉它的隐式 using，
+         Application / MessageBox 等同名类型不会和 WPF 撞车。 -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\icon.ico" />
+    <!-- Apache-2.0 §4(d)：NOTICE 随包放在 exe 旁。 -->
+    <Content Include="..\NOTICE" Link="NOTICE" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+</Project>

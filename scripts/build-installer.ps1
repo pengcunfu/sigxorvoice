@@ -1,6 +1,6 @@
-﻿# 用 NSIS 生成 SigXorVoice 安装包（按用户安装，无需管理员）。
-# 前置：已执行 scripts/publish.ps1（make publish），发布目录里有 SigXorVoice.exe 与 NOTICE。
-# 产物：publish\installer\SigXorVoice-Setup-<版本>-win-x64.exe 及同名 .sha256
+﻿# 用 NSIS 生成 SigxorVoice 安装包（按用户安装，无需管理员）。
+# 前置：已执行 scripts/publish.ps1（make publish），发布目录里有 SigxorVoice.exe 与 NOTICE。
+# 产物：publish\installer\SigxorVoice-Setup-<版本>-win-x64.exe 及同名 .sha256
 # 用法: .\scripts\build-installer.ps1
 #       .\scripts\build-installer.ps1 -PublishDir artifacts\publish -OutputDir artifacts\installer
 #       .\scripts\build-installer.ps1 -NsisExe 'C:\Program Files (x86)\NSIS\makensis.exe'
@@ -13,7 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$appId = 'SigXorVoice'
+$appId = 'SigxorVoice'
 $runtime = 'win-x64'
 
 if (-not $PublishDir) { $PublishDir = Join-Path $root "publish\$runtime" }
@@ -38,8 +38,8 @@ foreach ($f in @($exe, $notice)) {
     }
 }
 
-$nsi = Join-Path $root 'installer\SigXorVoice.nsi'
-$icon = Join-Path $root 'SigXorVoice\Resources\icon.ico'
+$nsi = Join-Path $root 'installer\SigxorVoice.nsi'
+$icon = Join-Path $root 'SigxorVoice\Resources\icon.ico'
 if (-not (Test-Path $nsi)) { Write-Error "Missing $nsi"; exit 1 }
 if (-not (Test-Path $icon)) { Write-Error "Missing $icon"; exit 1 }
 

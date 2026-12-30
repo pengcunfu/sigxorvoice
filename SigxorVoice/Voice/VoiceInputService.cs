@@ -1,0 +1,659 @@
+using System.IO;
+using System.Windows.Threading;
+using SigxorVoice.Infrastructure;
+using SigxorVoice.Input;
+using SigxorVoice.Models;
+using SigxorVoice.Services;
+
+namespace SigxorVoice.Voice;
+
+public sealed class VoiceInputService : IDisposable
+{
+    private enum RecordingTrigger
+    {
+        None,
+        KeyboardToggle,
+        KeyboardHold,
+    }
+
+    private readonly SettingsService _settings;
+    private readonly Dispatcher _dispatcher;
+    private readonly AudioCapture _audio = new();
+    private readonly TextInjector _text = new();
+    private readonly VoiceOverlayManager _overlay;
+    private readonly GlobalHotkeyService _hotkeys = new();
+    private readonly DispatcherTimer _holdTimer;
+    private readonly DispatcherTimer _idleTimer;
+    private readonly DispatcherTimer _hotkeyWatchdog;
+    private SpeechRecognizer? _recognizer;
+    private VoiceServiceStatus _status = new(false, false, false, "未启动");
+    private bool _isRunning;
+    private bool _starting;
+    private bool _isRecording;
+    private bool _isProcessing;
+    private bool _isShortcutDown;
+    private bool _shortcutChordUsed;
+    private bool _holdTriggered;
+    private bool _missingModelNotified;
+    private bool _releasedForIdle;
+    private bool _wakingFromIdle;
+    private bool _pendingToggleStart;
+    private bool _hotkeysInstalled;
+    private int _wakeToken;
+    private string _lastFailureMessage = "";
+    private long _lastShortcutDownTick;
+    private bool _disposed;
+    private RecordingTrigger _trigger;
+
+    /// <summary>连续无语音操作多久后释放引擎（约 300 MB）；下次按语音键自动唤醒。</summary>
+    private static readonly TimeSpan IdleReleaseDelay = ResolveIdleReleaseDelay();
+
+    private static TimeSpan ResolveIdleReleaseDelay()
+    {
+        // 自检 / 调优用：SIGXORVOICE_VOICE_IDLE_SECONDS 可把默认 10 分钟改成更短的时间。
+        string? raw = Environment.GetEnvironmentVariable("SIGXORVOICE_VOICE_IDLE_SECONDS");
+        if (int.TryParse(raw, out int seconds) && seconds is >= 5 and <= 86_400)
+            return TimeSpan.FromSeconds(seconds);
+        return TimeSpan.FromMinutes(10);
+    }
+
+    public VoiceInputService(SettingsService settings, WpfScreenService screens, Dispatcher dispatcher)
+    {
+        _settings = settings;
+        _dispatcher = dispatcher;
+        _text.Log = DebugLog;
+        _overlay = new VoiceOverlayManager(screens);
+        _holdTimer = new DispatcherTimer();
+        _holdTimer.Tick += OnHoldTick;
+        _idleTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = IdleReleaseDelay,
+        };
+        _idleTimer.Tick += OnIdleTick;
+        _hotkeyWatchdog = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(15),
+        };
+        _hotkeyWatchdog.Tick += (_, _) => _hotkeys.Reinstall();
+    }
+
+    public event EventHandler<VoiceServiceStatus>? StatusChanged;
+    public event Action<string, string>? NotificationRequested;
+    public event Action<string, string>? ErrorNotificationRequested;
+
+    public bool IsRunning => _isRunning;
+    public bool IsStarting => _starting;
+    public bool IsRecording => _isRecording;
+    public bool IsProcessing => _isProcessing;
+    public VoiceServiceStatus Status => _status;
+
+    /// <summary>挂载全局键盘钩子并开启看门狗（必须在有消息泵的 UI 线程调用）。</summary>
+    public void InstallHotkeys()
+    {
+        if (_disposed || _hotkeysInstalled) return;
+        _hotkeys.KeyDown = OnVoiceKeyDown;
+        _hotkeys.KeyUp = OnVoiceKeyUp;
+        _hotkeys.Install();
+        _hotkeyWatchdog.Start();
+        _hotkeysInstalled = true;
+    }
+
+    public void ReinstallHotkeys()
+    {
+        if (_disposed || !_hotkeysInstalled) return;
+        _hotkeys.Reinstall();
+    }
+
+    public async Task<bool> StartServiceAsync(bool notify = true)
+    {
+        if (_disposed) return false;
+        if (_isRunning) return true;
+        // 开机自启、设置页启动与语音键唤醒可能同时发生，只允许一个初始化流程。
+        if (_starting) return false;
+
+        if (!SpeechModelManager.IsInstalled)
+        {
+            SetStatus(false, false, "模型未下载");
+            if (notify) Notify("语音输入", "SenseVoice 模型未下载，请在主界面点击「下载模型」。");
+            return false;
+        }
+
+        SetStatus(false, false, "正在初始化语音引擎...");
+        _starting = true;
+        try
+        {
+            _recognizer?.Dispose();
+            _recognizer = new SpeechRecognizer(_settings);
+            _recognizer.StatusChanged += OnRecognizerStatus;
+            _recognizer.Error += OnRecognizerError;
+
+            bool initialized = await _recognizer.InitializeAsync();
+            if (!initialized)
+            {
+                _pendingToggleStart = false;
+                _recognizer.Dispose();
+                _recognizer = null;
+                _lastFailureMessage = "语音引擎初始化失败，请检查模型文件或重新下载。";
+                SetStatus(false, false, "初始化失败");
+                if (notify) Notify("语音输入", "语音引擎初始化失败，请检查模型文件或重新下载。");
+                return false;
+            }
+
+            _lastFailureMessage = "";
+            _isRunning = true;
+            _releasedForIdle = false;
+            _missingModelNotified = false;
+            RestartIdleTimer();
+            string shortcut = ShortcutDefinition.FormatVoiceShortcut(_settings.Current.Voice.Shortcut);
+            SetStatus(false, false, $"就绪（{shortcut}）");
+            DebugLog($"服务启动，快捷键 {shortcut}");
+            if (notify) Notify("语音服务已启动", $"使用{shortcut}进行语音输入。");
+            if (_pendingToggleStart)
+            {
+                // 加载期间已经松开的单击：引擎就绪后按单击切换语义直接开始录音。
+                _pendingToggleStart = false;
+                StartRecording(RecordingTrigger.KeyboardToggle);
+            }
+            else if (_isShortcutDown)
+            {
+                // 加载期间语音键仍按住：就绪后继续按按住阈值进入录音。
+                _holdTimer.Stop();
+                _holdTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(
+                    _settings.Current.Voice.HoldThresholdSeconds, 0.1, 5));
+                _holdTimer.Start();
+                SetStatus(false, false, "按键已按下");
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _pendingToggleStart = false;
+            _recognizer?.Dispose();
+            _recognizer = null;
+            _lastFailureMessage = ex.Message;
+            SetStatus(false, false, "启动失败");
+            if (notify) Notify("语音服务启动失败", ex.Message);
+            return false;
+        }
+        finally
+        {
+            _starting = false;
+        }
+    }
+
+    public async Task TryAutoStartAsync()
+    {
+        if (!_settings.Current.Voice.AutoStartService) return;
+        if (!SpeechModelManager.IsInstalled)
+        {
+            SetStatus(false, false, "模型未下载");
+            return;
+        }
+
+        try { await WakeFromIdleAsync(fromKey: false); }
+        catch { }
+    }
+
+    public void StopService(bool notify = true)
+    {
+        if (_disposed) return;
+
+        // 让还在进行中的“空闲唤醒”在完成后自行停止，避免用户已手动关闭却又被唤醒。
+        _wakeToken++;
+        _holdTimer.Stop();
+        _idleTimer.Stop();
+        _isShortcutDown = false;
+        _shortcutChordUsed = false;
+        _holdTriggered = false;
+        _releasedForIdle = false;
+        _pendingToggleStart = false;
+
+        if (!_isRunning && !_isRecording && !_isProcessing)
+        {
+            SetStatus(false, false, "未启动");
+            return;
+        }
+
+        if (_isRecording)
+        {
+            _isRecording = false;
+            _trigger = RecordingTrigger.None;
+            _audio.StopRecording();
+        }
+
+        _overlay.HideAll();
+        _isRunning = false;
+
+        if (!_isProcessing)
+        {
+            _recognizer?.Dispose();
+            _recognizer = null;
+        }
+
+        SetStatus(false, _isProcessing, _isProcessing ? "正在结束识别..." : "已停止");
+        if (notify) Notify("语音服务已停止", "语音输入功能已关闭。");
+    }
+
+    private bool OnVoiceKeyDown(int vkCode)
+    {
+        int voiceKey = ShortcutDefinition.ToVoiceVirtualKey(_settings.Current.Voice.Shortcut);
+        if (vkCode != voiceKey)
+        {
+            // 语音键被当成修饰键使用（例如右 Alt + Tab 切换窗口）时，
+            // 不能把随后的松开当成“单击语音键”，否则会误启动录音。
+            if (_isShortcutDown && !_shortcutChordUsed)
+            {
+                _shortcutChordUsed = true;
+                _holdTimer.Stop();
+                if (_isRecording && _trigger == RecordingTrigger.KeyboardHold)
+                    _ = StopRecordingAsync();
+            }
+            return false;
+        }
+
+        // 语音键在低级钩子里直接吞掉，不再转发给前台程序：单独按一下 Alt / Ctrl
+        // 会在很多应用（浏览器、VS Code、Office、带菜单的 Win32/WPF 程序）里
+        // 激活菜单栏或快捷键提示并抢走输入框焦点，识别完成后的 Ctrl+V 就粘贴
+        // 不进去。与其它键组成的组合键仍由 _shortcutChordUsed 判定，不触发录音。
+        const bool suppress = true;
+        if (_disposed) return suppress;
+
+        if (!_isRunning)
+        {
+            // 语音键本身就应该唤出语音：模型齐全时无论服务是空闲释放、手动停止
+            // 还是开机自启没来得及完成，按下时都自动启动 / 唤醒引擎；按键仍按住时，
+            // 就绪后自动开始录音，已经松开则只完成启动。
+            bool modelReady = SpeechModelManager.IsInstalled;
+            if (modelReady)
+            {
+                _isShortcutDown = true;
+                _lastShortcutDownTick = Environment.TickCount64;
+                _shortcutChordUsed = false;
+                _holdTriggered = false;
+                _pendingToggleStart = false;
+                _missingModelNotified = false;
+                try { _text.CaptureTargetWindow(); } catch { }
+                // 自动启动或上一次唤醒仍在加载时，不再发起第二次 WakeFromIdleAsync：
+                // 重复的唤醒会把 _wakeToken 加一，导致首个启动完成后误判为「被手动停止」
+                // 并立刻 StopService，刚按下的语音键看起来完全没反应。
+                if (!_wakingFromIdle && !_starting)
+                {
+                    SetStatus(false, false, _releasedForIdle ? "正在唤醒语音服务..." : "正在启动语音服务...");
+                    _ = WakeFromIdleAsync(fromKey: true);
+                }
+                return suppress;
+            }
+
+            if (!_missingModelNotified)
+            {
+                _missingModelNotified = true;
+                NotifyError("语音输入", "SenseVoice 模型未下载，请在燧岚语音主界面点击「下载模型」。");
+            }
+            return suppress;
+        }
+
+        if (_isProcessing || _isShortcutDown)
+        {
+            // 钩子被系统静默卸载 / 重挂时可能丢掉抬起事件，导致状态卡在“按下”。
+            // 空闲状态下超过 1 秒的再次按下按新按键处理；按键自动重复间隔只有几十毫秒，
+            // 录音 / 识别中也保持原状态，不会误复位。
+            if (_isShortcutDown && !_isRecording && !_isProcessing
+                && Environment.TickCount64 - _lastShortcutDownTick > 1000)
+            {
+                _isShortcutDown = false;
+                _shortcutChordUsed = false;
+                _holdTimer.Stop();
+                _holdTriggered = false;
+            }
+            else
+            {
+                return suppress;
+            }
+        }
+
+        _isShortcutDown = true;
+        _lastShortcutDownTick = Environment.TickCount64;
+        _shortcutChordUsed = false;
+        _holdTriggered = false;
+        _pendingToggleStart = false;
+        _text.CaptureTargetWindow();
+        RestartIdleTimer();
+        _holdTimer.Stop();
+        _holdTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(
+            _settings.Current.Voice.HoldThresholdSeconds, 0.1, 5));
+        _holdTimer.Start();
+        SetStatus(_isRecording, false, "按键已按下");
+        return suppress;
+    }
+
+    private bool OnVoiceKeyUp(int vkCode)
+    {
+        if (vkCode != ShortcutDefinition.ToVoiceVirtualKey(_settings.Current.Voice.Shortcut))
+            return false;
+
+        // 与按下一致，语音键的抬起事件也不转发给前台程序。
+        const bool suppress = true;
+        if (!_isShortcutDown) return suppress;
+
+        _isShortcutDown = false;
+        _holdTimer.Stop();
+        bool wasChord = _shortcutChordUsed;
+        _shortcutChordUsed = false;
+
+        if (wasChord)
+        {
+            // 语音键被当作修饰键：只结束按住状态，不把松开当成单击录音；
+            // 若长按已开始录音，则按普通按住流程收尾。
+            _holdTriggered = false;
+            if (_isRecording && _trigger == RecordingTrigger.KeyboardHold)
+                _ = StopRecordingAsync();
+            RestartIdleTimer();
+            return suppress;
+        }
+
+        if (_holdTriggered)
+        {
+            _holdTriggered = false;
+            if (_isRecording && _trigger == RecordingTrigger.KeyboardHold)
+                _ = StopRecordingAsync();
+        }
+        else if (_isRecording && _trigger == RecordingTrigger.KeyboardToggle)
+        {
+            _ = StopRecordingAsync();
+        }
+        else if (!_isRecording && !_isProcessing && _isRunning)
+        {
+            StartRecording(RecordingTrigger.KeyboardToggle);
+        }
+        else if (!_isRecording && !_isProcessing && (_wakingFromIdle || _starting))
+        {
+            // 引擎还在加载（启动中或空闲唤醒中）就松开了：记下这次单击，
+            // 加载完成后按单击切换语义直接开始录音，不让第一次按键白按。
+            _pendingToggleStart = true;
+        }
+
+        RestartIdleTimer();
+        return suppress;
+    }
+
+    private void OnIdleTick(object? sender, EventArgs e)
+    {
+        _idleTimer.Stop();
+        if (_disposed)
+            return;
+
+        if (!_isRunning || _isRecording || _isProcessing || _wakingFromIdle)
+        {
+            RestartIdleTimer();
+            return;
+        }
+
+        ReleaseForIdle();
+    }
+
+    private void RestartIdleTimer()
+    {
+        _idleTimer.Stop();
+        if (_isRunning && !_disposed)
+            _idleTimer.Start();
+    }
+
+    /// <summary>连续空闲后释放语音引擎，把模型占用的内存还给系统；下次按键自动唤醒。</summary>
+    private void ReleaseForIdle()
+    {
+        _idleTimer.Stop();
+        try { _recognizer?.Dispose(); } catch { /* 已在释放路径 */ }
+        _recognizer = null;
+        _isRunning = false;
+        _releasedForIdle = true;
+        SetStatus(false, false, "已空闲释放（按语音键唤醒）");
+        DebugLog("语音引擎空闲释放");
+    }
+
+    /// <summary>空闲释放后的后台唤醒；完成后若按键仍按住，走正常的按住录音流程。</summary>
+    private async Task WakeFromIdleAsync(bool fromKey)
+    {
+        if (_wakingFromIdle)
+            return;
+
+        _wakingFromIdle = true;
+        int token = ++_wakeToken;
+        try
+        {
+            bool started = await StartServiceAsync(notify: false);
+            if (token != _wakeToken)
+            {
+                // 唤醒期间用户手动停止了服务：把刚加载好的引擎再关掉。
+                if (started)
+                    StopService(notify: false);
+                return;
+            }
+
+            if (!started || _disposed)
+            {
+                if (!started && !_disposed && fromKey)
+                    NotifyError("语音服务启动失败",
+                        string.IsNullOrWhiteSpace(_lastFailureMessage)
+                            ? _status.Message
+                            : _lastFailureMessage);
+                return;
+            }
+        }
+        catch
+        {
+            // StartServiceAsync 内部已处理异常并更新状态
+        }
+        finally
+        {
+            _wakingFromIdle = false;
+        }
+    }
+
+    private void OnHoldTick(object? sender, EventArgs e)
+    {
+        _holdTimer.Stop();
+        if (!_isShortcutDown || _shortcutChordUsed || !_isRunning || _isRecording || _isProcessing) return;
+        _holdTriggered = true;
+        StartRecording(RecordingTrigger.KeyboardHold);
+    }
+
+    private void StartRecording(RecordingTrigger trigger)
+    {
+        if (!_isRunning || _isRecording || _isProcessing) return;
+
+        _idleTimer.Stop();
+        VoiceSettings voice = _settings.Current.Voice;
+        try
+        {
+            _audio.StartRecording(voice.SampleRate, voice.Channels, voice.BitDepth);
+            _trigger = trigger;
+            _isRecording = true;
+            try { _overlay.ShowRecording(); } catch { }
+            SetStatus(true, false, "正在录音...");
+            DebugLog($"开始录音（{trigger}）");
+        }
+        catch (Exception ex)
+        {
+            try { _audio.StopRecording(); } catch { }
+            _trigger = RecordingTrigger.None;
+            _isRecording = false;
+            _overlay.HideAll();
+            SetStatus(false, false, "录音启动失败");
+            DebugLog($"录音启动失败：{ex.Message}");
+            NotifyError("录音启动失败", ex.Message);
+        }
+    }
+
+    private async Task StopRecordingAsync()
+    {
+        if (!_isRecording) return;
+
+        _isRecording = false;
+        _trigger = RecordingTrigger.None;
+        _audio.StopRecording();
+        _isProcessing = true;
+        try { _overlay.ShowProcessing(); } catch { }
+        SetStatus(false, true, "正在识别...");
+
+        try
+        {
+            await Task.Delay(120);
+            if (_settings.Current.Voice.SaveAudioFiles)
+                SaveDebugAudio();
+
+            byte[]? audio = _audio.GetCompleteAudio();
+            if (audio is null || audio.Length < 3200)
+            {
+                SetStatus(false, false, "未识别到语音");
+                return;
+            }
+
+            SpeechRecognizer? recognizer = _recognizer;
+            if (recognizer is null)
+            {
+                SetStatus(false, false, "语音引擎未就绪");
+                return;
+            }
+
+            string? text = await recognizer.RecognizeFromBufferAsync(
+                audio, _settings.Current.Voice.SampleRate);
+
+            if (!_isRunning)
+            {
+                SetStatus(false, false, "已停止");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                SetStatus(false, false, "未识别到文字");
+                return;
+            }
+
+            await InsertTextAsync(text);
+            DebugLog($"识别完成：{text}");
+            SetStatus(false, false, $"就绪（{ShortcutDefinition.FormatVoiceShortcut(_settings.Current.Voice.Shortcut)}）");
+        }
+        catch (Exception ex)
+        {
+            SetStatus(false, false, "识别失败");
+            DebugLog($"识别失败：{ex.Message}");
+        }
+        finally
+        {
+            _isProcessing = false;
+            _overlay.HideAll();
+            if (_isRunning)
+                RestartIdleTimer();
+
+            if (!_isRunning && _recognizer is not null)
+            {
+                _recognizer.Dispose();
+                _recognizer = null;
+            }
+        }
+    }
+
+    private async Task InsertTextAsync(string text)
+    {
+        VoiceSettings voice = _settings.Current.Voice;
+        if (voice.UseClipboard)
+            await _text.InsertTextAsync(text);
+        else
+            await _text.TypeTextAsync(text, voice.TypingDelay);
+    }
+
+    private void DebugLog(string message)
+    {
+        if (!_settings.Current.Voice.DebugMode) return;
+        try
+        {
+            Directory.CreateDirectory(AppPaths.LogDirectory);
+            File.AppendAllText(
+                Path.Combine(AppPaths.LogDirectory, "voice.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch
+        {
+        }
+    }
+
+    private void SaveDebugAudio()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.AudioDirectory);
+            string path = Path.Combine(
+                AppPaths.AudioDirectory, $"voice_{DateTime.Now:yyyyMMdd_HHmmss}.wav");
+            _audio.SaveToWavFile(path);
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnRecognizerStatus(object? sender, string message)
+    {
+        if (_disposed) return;
+        try { _dispatcher.BeginInvoke(() => SetStatus(_isRecording, _isProcessing, message)); }
+        catch { }
+    }
+
+    private void OnRecognizerError(object? sender, Exception error)
+    {
+        if (_disposed) return;
+        try
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                SetStatus(_isRecording, _isProcessing, "识别失败");
+                DebugLog($"识别错误：{error.Message}");
+            });
+        }
+        catch { }
+    }
+
+    private void SetStatus(bool recording, bool processing, string message)
+    {
+        _status = new VoiceServiceStatus(_isRunning, recording, processing, message);
+        if (_dispatcher.CheckAccess())
+            StatusChanged?.Invoke(this, _status);
+        else
+            _dispatcher.BeginInvoke(() => StatusChanged?.Invoke(this, _status));
+    }
+
+    private void Notify(string title, string message)
+    {
+        if (_settings.Current.ShowNotifications)
+            NotificationRequested?.Invoke(title, message);
+    }
+
+    /// <summary>
+    /// 错误提示不受「显示操作通知」开关抑制：按了语音键却完全没有反馈时，
+    /// 用户只会以为快捷键失效（例如没插麦克风、模型缺失、引擎启动失败）。
+    /// </summary>
+    private void NotifyError(string title, string message) =>
+        ErrorNotificationRequested?.Invoke(title, message);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _hotkeys.KeyDown = null;
+        _hotkeys.KeyUp = null;
+        _hotkeys.Dispose();
+        _hotkeyWatchdog.Stop();
+        StopService(notify: false);
+        _disposed = true;
+        _holdTimer.Stop();
+        _idleTimer.Stop();
+        _idleTimer.Tick -= OnIdleTick;
+        _audio.Dispose();
+        _overlay.Dispose();
+        if (!_isProcessing)
+        {
+            _recognizer?.Dispose();
+            _recognizer = null;
+        }
+    }
+}

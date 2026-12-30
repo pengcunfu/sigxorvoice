@@ -1,6 +1,6 @@
 # GitHub Actions 发布流水线（.NET 单文件 exe + NSIS 安装包 + SHA256 校验 + latest.json，应用内置自研更新器）
 # 触发：推送 v*.*.* 标签自动构建、测试并发布 GitHub Release；workflow_dispatch 仅构建产物（不发 Release）。
-# 发版前请同步 VERSION / SigXorVoice/SigXorVoice.csproj / CHANGELOG.md，再推送 vX.Y.Z 标签。
+# 发版前请同步 VERSION / SigxorVoice/SigxorVoice.csproj / CHANGELOG.md，再推送 vX.Y.Z 标签。
 
 name: Release
 
@@ -17,10 +17,10 @@ on:
 
 env:
   DOTNET_VERSION: '10.0.x'
-  SOLUTION: 'SigXorVoice.slnx'
-  CSPROJ: 'SigXorVoice/SigXorVoice.csproj'
-  APP_ID: 'SigXorVoice'
-  PRODUCT_NAME: 'SigXorVoice'
+  SOLUTION: 'SigxorVoice.slnx'
+  CSPROJ: 'SigxorVoice/SigxorVoice.csproj'
+  APP_ID: 'SigxorVoice'
+  PRODUCT_NAME: 'SigxorVoice'
   RUNTIME: 'win-x64'
 
 concurrency:
@@ -75,7 +75,7 @@ jobs:
       - name: 运行单元测试
         shell: pwsh
         run: |
-          dotnet test SigXorVoice.Tests/SigXorVoice.Tests.csproj -c Release --nologo
+          dotnet test SigxorVoice.Tests/SigxorVoice.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'dotnet test 失败' }
 
       # 框架依赖单文件（不打包 .NET，体积小；目标机器需已安装 .NET 10 Desktop Runtime）
